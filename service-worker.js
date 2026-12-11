@@ -15,7 +15,9 @@
  *   - 触发动作前先把 nextAt 推进一个周期（乐观推进），天然避免重复触发。
  */
 
-import {
+importScripts('./src/shared/legacy-runtime.js');
+
+var {
   STORE_KEY_CONFIGS,
   STORE_KEY_RUNTIMES,
   TICK_MS,
@@ -33,15 +35,48 @@ import {
   BADGE_ICON_SIZES,
   BADGE_BASE_ICON,
   DEFAULT_ACTION_TITLE,
-} from './src/shared/constants.js';
-import {
   getHostFromUrl,
   isSupportedUrl,
   formatBadge,
   formatInterval,
   formatMatch,
   normalizeMatch,
-} from './src/shared/utils.js';
+} = self.AutoRefreshShared;
+
+function callChrome(method, args) {
+  return new Promise(function (resolve, reject) {
+    var settled = false;
+    function finish(callback, value) {
+      if (settled) return;
+      settled = true;
+      var lastError = chrome.runtime.lastError;
+      if (lastError) {
+        reject(new Error(lastError.message || 'Chrome API 调用失败'));
+        return;
+      }
+      callback(value);
+    }
+    try {
+      method.apply(null, args.concat(function (value) { finish(resolve, value); }));
+    } catch (error) {
+      finish(reject, error);
+    }
+  });
+}
+
+async function storageGet(keys) {
+  var value = await callChrome(chrome.storage.local.get.bind(chrome.storage.local), [keys]);
+  return value || {};
+}
+
+async function storageSet(items) {
+  await callChrome(chrome.storage.local.set.bind(chrome.storage.local), [items]);
+}
+
+async function queryTabs(queryInfo) {
+  var value = await callChrome(chrome.tabs.query.bind(chrome.tabs), [queryInfo]);
+  return value || [];
+}
 
 /* ================================================================== *
  * 一、状态读写（唯一的持久化入口）
@@ -49,24 +84,24 @@ import {
 
 /** 读取全部域名配置 */
 async function readConfigs() {
-  const data = await chrome.storage.local.get(STORE_KEY_CONFIGS);
+  const data = (await storageGet(STORE_KEY_CONFIGS)) || {};
   return data[STORE_KEY_CONFIGS] || {};
 }
 
 /** 写入全部域名配置 */
 async function writeConfigs(configs) {
-  await chrome.storage.local.set({ [STORE_KEY_CONFIGS]: configs });
+  await storageSet({ [STORE_KEY_CONFIGS]: configs });
 }
 
 /** 读取全部标签页运行时 */
 async function readRuntimes() {
-  const data = await chrome.storage.local.get(STORE_KEY_RUNTIMES);
+  const data = (await storageGet(STORE_KEY_RUNTIMES)) || {};
   return data[STORE_KEY_RUNTIMES] || {};
 }
 
 /** 写入全部标签页运行时 */
 async function writeRuntimes(runtimes) {
-  await chrome.storage.local.set({ [STORE_KEY_RUNTIMES]: runtimes });
+  await storageSet({ [STORE_KEY_RUNTIMES]: runtimes });
 }
 
 /* ================================================================== *
@@ -505,7 +540,7 @@ async function alignTab(tab, configs, runtimes, now) {
 async function syncAllTabs() {
   const configs = await readConfigs();
   const runtimes = await readRuntimes();
-  const tabs = await chrome.tabs.query({});
+  const tabs = await queryTabs({});
   const now = Date.now();
   const alive = new Set();
 

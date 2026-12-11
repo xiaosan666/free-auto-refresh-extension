@@ -31,6 +31,7 @@ import {
   formatMatch,
   normalizeMatch,
 } from '../src/shared/utils.js';
+import { queryTabs, sendRuntimeMessage, storageGet } from '../src/shared/chrome-compat.js';
 
 /* ------------------------------------------------------------------ *
  * DOM 引用
@@ -98,9 +99,9 @@ function hideHint() {
  * ------------------------------------------------------------------ */
 async function send(message) {
   try {
-    return await chrome.runtime.sendMessage(message);
+    return await sendRuntimeMessage(message);
   } catch (error) {
-    return { ok: false, message: error?.message || '与后台通信失败' };
+    return { ok: false, message: error && error.message ? error.message : '与后台通信失败' };
   }
 }
 
@@ -108,7 +109,7 @@ async function send(message) {
  * 状态读取与渲染
  * ------------------------------------------------------------------ */
 async function loadState() {
-  const data = await chrome.storage.local.get([STORE_KEY_CONFIGS, STORE_KEY_RUNTIMES]);
+  const data = (await storageGet([STORE_KEY_CONFIGS, STORE_KEY_RUNTIMES])) || {};
   const configs = data[STORE_KEY_CONFIGS] || {};
   const runtimes = data[STORE_KEY_RUNTIMES] || {};
   state.config = configs[state.host] || null;
@@ -224,7 +225,13 @@ function renderChips(container, presets, onPick) {
     });
     return button;
   });
-  container.replaceChildren(...buttons);
+  // replaceChildren 在部分旧版 Chromium 中不存在，使用兼容降级。
+  if (typeof container.replaceChildren === 'function') {
+    container.replaceChildren(...buttons);
+  } else {
+    while (container.firstChild) container.removeChild(container.firstChild);
+    buttons.forEach((button) => container.appendChild(button));
+  }
 }
 
 /** 给与当前周期一致的快捷项加上高亮 */
@@ -454,7 +461,7 @@ function disableAll() {
  * 启动
  * ------------------------------------------------------------------ */
 async function init() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const [tab] = await queryTabs({ active: true, currentWindow: true });
   state.tabId = tab?.id ?? null;
   state.host = getHostFromUrl(tab?.url);
   state.supported = isSupportedUrl(tab?.url);
